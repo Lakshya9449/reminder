@@ -1,7 +1,8 @@
 {
+  "id": "/reminder/?app=chore-v2",
   "name": "Chore Reminders",
   "short_name": "Reminders",
-  "start_url": "/reminder/",
+  "start_url": "/reminder/?app=chore-v2",
   "scope": "/reminder/",
   "display": "standalone",
   "background_color": "#4f46e5",
