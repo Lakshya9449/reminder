@@ -50,10 +50,10 @@ h1{margin:3px 0 2px;font-size:27px;font-weight:800;letter-spacing:-.02em}
 .meta{font-size:12.5px;color:var(--mute);margin-top:4px;font-weight:600}
 .pill{font-size:11px;font-weight:800;padding:5px 10px;border-radius:999px;white-space:nowrap;background:color-mix(in srgb,var(--c) 15%,transparent);color:var(--c)}
 .item.due .pill{animation:pulse 1.6s infinite}
-.acts{display:grid;grid-template-columns:1.1fr 1.2fr .8fr;gap:8px;margin-top:14px}
-.acts button{min-height:46px;border-radius:14px;font-weight:800;font-size:14px}
+.acts{display:grid;grid-template-columns:1.05fr 1.25fr .8fr;gap:8px;margin-top:14px}
+.acts button{min-height:46px;border-radius:14px;font-weight:800;font-size:13.5px}
 .bd{background:linear-gradient(135deg,#10b981,#059669);color:#fff;box-shadow:0 6px 14px rgba(16,185,129,.32)}
-.ba{background:linear-gradient(135deg,#fbbf24,#f59e0b);color:#1c1917;box-shadow:0 6px 14px rgba(245,158,11,.32)}
+.ba{background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;box-shadow:0 6px 14px rgba(99,102,241,.32)}
 .bs{background:var(--bg);color:var(--mute)}
 .hint{text-align:center;font-size:11.5px;color:var(--mute);margin-top:16px;font-weight:600}
 .empty{text-align:center;padding:36px 12px;color:var(--mute)}
@@ -112,7 +112,7 @@ input:focus{border-color:var(--brand);background:var(--card);box-shadow:0 0 0 4p
   <label>Quick Select</label><div class="scroll" id="tpl"></div>
   <label for="sName">Kaam ka naam</label><input id="sName" maxlength="60" autocomplete="off" placeholder="Kya yaad rakhna hai?">
   <label>Kitne din baad repeat?</label><div class="wrapc" id="rep"></div>
-  <div class="row"><div><label for="sTime">Alarm Time</label><input id="sTime" type="time"></div><div><label for="sDate">Agla Reminder</label><input id="sDate" type="date"></div></div>
+  <div class="row"><div><label for="sTime">Reminder Time</label><input id="sTime" type="time"></div><div><label for="sDate">Agla Reminder</label><input id="sDate" type="date"></div></div>
   <div class="wrapc" id="qd" style="margin-top:10px"></div>
   <button class="save" id="save">Reminder Lagayein</button>
   <button class="del" id="delb">Is kaam ko hatayein</button>
@@ -122,6 +122,9 @@ input:focus{border-color:var(--brand);background:var(--card);box-shadow:0 0 0 4p
 
 <script>
 (function(){
+var NTFY_TOPIC="lakshya-chores-9449-hzb";
+var NTFY_URL="https://ntfy.sh/"+encodeURIComponent(NTFY_TOPIC);
+
 var $=function(i){return document.getElementById(i)};
 var KEY="chore_reminders_v3",LOG="chore_log_v3";
 function ld(k,d){try{var v=JSON.parse(localStorage.getItem(k));return v==null?d:v}catch(e){return d}}
@@ -139,25 +142,54 @@ function fmt(t){var p=t.split(":"),h=+p[0];return(h%12||12)+":"+p[1]+" "+(h>=12?
 function vib(n){try{navigator.vibrate&&navigator.vibrate(n)}catch(e){}}
 function rl(n){return n===1?"Roz":"Har "+n+" din"}
 
-function beep(){
-  try{
-    var AC=window.AudioContext||window.webkitAudioContext;
-    if(!AC)return;
-    var ctx=new AC();
-    var o=ctx.createOscillator(),g=ctx.createGain();
-    o.type="sine";o.frequency.setValueAtTime(880,ctx.currentTime);
-    g.gain.setValueAtTime(0.18,ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.001,ctx.currentTime+0.35);
-    o.connect(g);g.connect(ctx.destination);
-    o.start();o.stop(ctx.currentTime+0.35);
-    setTimeout(function(){ctx.close&&ctx.close()},450);
-  }catch(e){}
-}
-
 function toast(msg,undo){
   var t=$("toast");t.innerHTML="";var s=document.createElement("span");s.textContent=msg;t.appendChild(s);
   if(undo){var b=document.createElement("button");b.textContent="Undo";b.onclick=function(){t.classList.remove("show");undo()};t.appendChild(b)}
-  t.classList.add("show");clearTimeout(toast.t);toast.t=setTimeout(function(){t.classList.remove("show")},undo?4500:2600);
+  t.classList.add("show");clearTimeout(toast.t);toast.t=setTimeout(function(){t.classList.remove("show")},undo?4500:2800);
+}
+
+function targetUnix(r){
+  var p=(r.time||"09:00").split(":");
+  var d=parse(r.date||iso(new Date()));
+  d.setHours(+(p[0]||9),+(p[1]||0),0,0);
+  return Math.floor(d.getTime()/1000);
+}
+
+function sendNtfy(r,immediate){
+  var ts=targetUnix(r);
+  var now=Math.floor(Date.now()/1000);
+  var headers={"Title":"Chore Reminder: "+r.name,"Priority":"urgent","Tags":"alarm_clock,bell"};
+  var scheduled=!immediate && ts>now+15;
+  if(scheduled)headers["At"]=String(ts);
+
+  var bodyText=r.name+" • "+rl(r.every)+" ("+fmt(r.time)+")";
+  return fetch(NTFY_URL,{method:"POST",headers:headers,body:bodyText})
+    .then(function(res){
+      if(!res.ok)throw new Error("HTTP "+res.status);
+      return{ok:true,scheduled:scheduled,ts:ts};
+    })
+    .catch(function(){
+      return{ok:false,scheduled:scheduled,ts:ts};
+    });
+}
+
+function notifyTask(r,immediate){
+  var ts=targetUnix(r);
+  var now=Math.floor(Date.now()/1000);
+  var willSchedule=!immediate && ts>now+15;
+  toast(willSchedule
+    ? "🔔 "+fmt(r.time)+" ke liye ntfy alert schedule kar rahe hain…"
+    : "🔔 Phone par ntfy alert bhej rahe hain…");
+
+  sendNtfy(r,immediate).then(function(res){
+    if(res.ok){
+      toast(res.scheduled
+        ? "✓ Schedule ho gaya: "+fmt(r.time)+" par alert aayega"
+        : "✓ Phone par notification bhej diya gaya");
+    }else{
+      toast("⚠️ ntfy bhejne mein dikkat aayi (internet check karein)");
+    }
+  });
 }
 
 function status(r){
@@ -192,6 +224,7 @@ function step(){
 function done(r,x,y){
   var od=r.date,on=r.done||0;
   r.done=on+1;r.date=iso(addD(new Date(),r.every));log.push(iso(new Date()));sv();render();
+  sendNtfy(r,false);
   boom(x||innerWidth/2,y||innerHeight/2.5);vib([25,40,25]);
   toast("Shabaash! 🎉 Agla "+rl(r.every).toLowerCase()+" baad",function(){r.date=od;r.done=on;log.pop();sv();render()});
 }
@@ -199,29 +232,10 @@ function remove(r){
   var i=items.indexOf(r);items=items.filter(function(q){return q!==r});sv();render();vib(20);
   toast("Kaam hata diya",function(){items.splice(i,0,r);sv();render()});
 }
-function snooze(r){var od=r.date;r.date=iso(addD(new Date(),1));sv();render();toast("Kal tak taal diya 💤",function(){r.date=od;sv();render()})}
-
-function alarm(r){
-  var p=r.time.split(":");
-  var hr=+(p[0]||9),mn=+(p[1]||0);
-  var msg=encodeURIComponent(r.name||"Chore Reminder");
-  beep();vib(30);
-  toast("Clock app mein "+fmt(r.time)+" ka alarm set kar rahe hain…");
-
-  var intentUrl="intent:#Intent;action=android.intent.action.SET_ALARM;"+
-    "i.android.intent.extra.alarm.HOUR="+hr+";"+
-    "i.android.intent.extra.alarm.MINUTES="+mn+";"+
-    "S.android.intent.extra.alarm.MESSAGE="+msg+";"+
-    "B.android.intent.extra.alarm.SKIP_UI=false;end";
-
-  var start=Date.now();
-  window.location.href=intentUrl;
-
-  setTimeout(function(){
-    if(!document.hidden && Date.now()-start<2200){
-      toast("Agar Clock app nahi khula toh "+fmt(r.time)+" ("+r.name+") Clock mein manually set karein");
-    }
-  },1400);
+function snooze(r){
+  var od=r.date;r.date=iso(addD(new Date(),1));sv();render();
+  sendNtfy(r,false);
+  toast("Kal tak taal diya 💤",function(){r.date=od;sv();render()});
 }
 
 /* Swipe */
@@ -262,20 +276,24 @@ function render(){
     if(!items.length){
       e.innerHTML='<div class="big">🧺</div><b>Chalo shuru karein!</b>Ek tap mein pehla kaam jodein:<div class="qs"></div>';
       TPL.slice(0,5).forEach(function(t){var b=document.createElement("button");b.className="chip";b.textContent=t[0]+" "+t[1];
-        b.onclick=function(){items.push({id:Date.now().toString(36),name:t[1],every:t[2],time:"09:00",date:iso(new Date()),done:0});sv();render();toast("✓ "+t[1]+" add ho gaya")};e.querySelector(".qs").appendChild(b)});
+        b.onclick=function(){
+          var obj={id:Date.now().toString(36),name:t[1],every:t[2],time:"09:00",date:iso(new Date()),done:0};
+          items.push(obj);sv();render();sendNtfy(obj,false);toast("✓ "+t[1]+" add ho gaya");
+        };
+        e.querySelector(".qs").appendChild(b)});
     }else e.innerHTML='<div class="big">✨</div><b>Yahan kuch nahi</b>Is category mein koi kaam nahi hai.';
     list.appendChild(e);$("hint").textContent="";return;
   }
   show.forEach(function(x,i){
     var r=x.r,s=x.s,w=document.createElement("div");w.className="sw";w.style.animationDelay=Math.min(i,6)*45+"ms";
-    w.innerHTML='<div class="bgx g">✓ Done</div><div class="bgx r">Hatayein 🗑️</div><div class="item '+s.k+'"><div class="top"><div><div class="name"></div><div class="meta"></div></div><span class="pill"></span></div><div class="acts"><button class="bd">✓ Done</button><button class="ba">⏰ Set Alarm</button><button class="bs">💤 Kal</button></div></div>';
+    w.innerHTML='<div class="bgx g">✓ Done</div><div class="bgx r">Hatayein 🗑️</div><div class="item '+s.k+'"><div class="top"><div><div class="name"></div><div class="meta"></div></div><span class="pill"></span></div><div class="acts"><button class="bd">✓ Done</button><button class="ba">🔔 Push Alert</button><button class="bs">💤 Kal</button></div></div>';
     var it=w.querySelector(".item");
     w.querySelector(".name").textContent=r.name;
     w.querySelector(".meta").textContent="🔁 "+rl(r.every)+" • ⏰ "+fmt(r.time)+(r.done?" • ✓ "+r.done+" baar":"");
     w.querySelector(".pill").textContent=s.l;
     w.querySelector(".name").onclick=function(){openSheet(r)};
     var bd=w.querySelector(".bd");bd.onclick=function(){var b=bd.getBoundingClientRect();done(r,b.left+b.width/2,b.top)};
-    w.querySelector(".ba").onclick=function(){alarm(r)};
+    w.querySelector(".ba").onclick=function(){notifyTask(r,false)};
     w.querySelector(".bs").onclick=function(){snooze(r)};
     swipe(it,w.querySelector(".g"),w.querySelector(".r"),function(){done(r)},function(){remove(r)});
     list.appendChild(w);
@@ -303,9 +321,16 @@ $("save").onclick=function(){
   var n=$("sName").value.replace(/\s+/g," ").trim().slice(0,60);
   if(!n){toast("Pehle kaam ka naam likhein");$("sName").focus();return}
   if(!$("sTime").value||!$("sDate").value){toast("Time aur date chunein");return}
-  if(editing){editing.name=n;editing.every=rep;editing.time=$("sTime").value;editing.date=$("sDate").value;toast("✓ Update ho gaya")}
-  else{items.push({id:Date.now().toString(36),name:n,every:rep,time:$("sTime").value,date:$("sDate").value,done:0});toast("✓ Reminder add ho gaya")}
+  var target;
+  if(editing){
+    editing.name=n;editing.every=rep;editing.time=$("sTime").value;editing.date=$("sDate").value;
+    target=editing;toast("✓ Update ho gaya");
+  }else{
+    target={id:Date.now().toString(36),name:n,every:rep,time:$("sTime").value,date:$("sDate").value,done:0};
+    items.push(target);toast("✓ Reminder add ho gaya");
+  }
   sv();closeSheet();render();vib(20);
+  sendNtfy(target,false);
 };
 
 var h=new Date().getHours();
